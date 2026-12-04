@@ -18,9 +18,23 @@ from pdf_service.generated.redactr.pdf.v1 import pdf_service_pb2_grpc as pb2_grp
 
 if TYPE_CHECKING:
     from pdf_service.core.types import (
+        PointResult,
+        QuadResult,
         RedactionLogEntryResult,
         RedactionStyleConfig,
         SuggestionInputItem,
+    )
+
+
+def _to_pb_quad(quad: QuadResult) -> pb2.Quad:
+    def point(p: PointResult) -> pb2.Point:
+        return pb2.Point(x=p["x"], y=p["y"])
+
+    return pb2.Quad(
+        p1=point(quad["p1"]),
+        p2=point(quad["p2"]),
+        p3=point(quad["p3"]),
+        p4=point(quad["p4"]),
     )
 
 
@@ -119,7 +133,7 @@ class PdfServiceServicer(pb2_grpc.PdfServiceServicer):
 
         try:
             result = annotation.get_suggestion_annotations(
-                request.pdf_data, suggestion_inputs
+                request.pdf_data, suggestion_inputs, user_space=request.user_space
             )
         except ValueError as e:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
@@ -130,6 +144,9 @@ class PdfServiceServicer(pb2_grpc.PdfServiceServicer):
 
         annotations = [
             pb2.Annotation(
+                user_space_quad=_to_pb_quad(a["user_space_quad"])
+                if "user_space_quad" in a
+                else None,
                 annotation_id=a["annotation_id"],
                 page=a["page"],
                 text=a["text"],

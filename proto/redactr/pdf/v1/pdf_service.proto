@@ -147,6 +147,26 @@ message GetSuggestionAnnotationsRequest {
   // as opaque passthrough — they are echoed back on every Annotation
   // produced from the input.
   repeated SuggestionInput suggestions = 2;
+  // When true, each Annotation also carries `user_space_quad`. Default
+  // false, which leaves the response unchanged.
+  bool user_space = 3;
+}
+
+// A point in PDF user space (points, origin bottom-left).
+message Point {
+  float x = 1;
+  float y = 2;
+}
+
+// Axis-aligned bounding box of located text in user space: p1 top-left,
+// p2 top-right, p3 bottom-left, p4 bottom-right of that box. Text drawn
+// rotated within the content stream gets box corners, not reading-order
+// corners.
+message Quad {
+  Point p1 = 1;
+  Point p2 = 2;
+  Point p3 = 3;
+  Point p4 = 4;
 }
 
 // One per-suggestion input — text to find plus opaque metadata that
@@ -190,7 +210,8 @@ message Annotation {
   int32  page = 2;
   // Exact text matched (echoed from the input).
   string text = 3;
-  // Bounding box in PDF user space (origin top-left).
+  // Bounding box in PyMuPDF page coordinates (origin top-left, before /Rotate,
+  // relative to the crop box). For PDF user space use `user_space_quad`.
   float  x0 = 4;
   float  y0 = 5;
   float  x1 = 6;
@@ -201,6 +222,10 @@ message Annotation {
   float  confidence     = 9;
   string explanation    = 10;
   string recommendation = 11;
+  // The matched text's corners in PDF user space: origin bottom-left, page
+  // space before /Rotate, not relative to the crop box. Set only when the
+  // request has user_space = true.
+  optional Quad user_space_quad = 12;
 }
 
 // --- ApplyRedactions ---
