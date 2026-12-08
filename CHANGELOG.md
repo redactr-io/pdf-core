@@ -1,3 +1,9 @@
+## v0.6.0 (2026-12-08)
+
+### Features
+
+- return located text in pdf user space (#5)
+
 ## v0.5.0 (2026-05-08)
 
 ### Features
