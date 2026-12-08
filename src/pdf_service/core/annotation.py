@@ -6,6 +6,7 @@ import fitz
 from pdf_service.core.branding import generate_redaction_id
 from pdf_service.core.types import (
     AnnotationResult,
+    QuadResult,
     SuggestionAnnotationsResult,
     SuggestionInputItem,
 )
@@ -15,8 +16,55 @@ logger = logging.getLogger(__name__)
 XFDF_NS = "http://ns.adobe.com/xfdf/"
 
 
+def _user_space_matrix(page: fitz.Page) -> fitz.Matrix:
+    """Matrix from `search_for` coordinates to PDF user space.
+
+    `search_for` reports rects in PyMuPDF's unrotated page coordinates (/Rotate
+    is not applied), origin top-left, relative to the crop box. The inverse of
+    the unrotated `transformation_matrix` flips the y axis and restores the
+    crop-box offset.
+    """
+    # `transformation_matrix` drops the crop-box x offset on rotated pages, so
+    # read it with /Rotate temporarily cleared. The document is never saved.
+    rotation = page.rotation
+    page.set_rotation(0)
+    try:
+        return ~page.transformation_matrix
+    finally:
+        page.set_rotation(rotation)
+
+
+def _user_space_quad(to_user_space: fitz.Matrix, rect: fitz.Rect) -> QuadResult:
+    """Map a rect from `search_for` to its axis-aligned box in PDF user space.
+
+    p1..p4 are top-left, top-right, bottom-left, bottom-right of that box
+    (user-space y points up).
+    """
+    corners = [
+        fitz.Point(x, y) * to_user_space
+        for x, y in (
+            (rect.x0, rect.y0),
+            (rect.x1, rect.y0),
+            (rect.x0, rect.y1),
+            (rect.x1, rect.y1),
+        )
+    ]
+    left = min(c.x for c in corners)
+    right = max(c.x for c in corners)
+    bottom = min(c.y for c in corners)
+    top = max(c.y for c in corners)
+    return {
+        "p1": {"x": left, "y": top},
+        "p2": {"x": right, "y": top},
+        "p3": {"x": left, "y": bottom},
+        "p4": {"x": right, "y": bottom},
+    }
+
+
 def get_suggestion_annotations(
-    pdf_data: bytes, suggestions: list[SuggestionInputItem]
+    pdf_data: bytes,
+    suggestions: list[SuggestionInputItem],
+    user_space: bool = False,
 ) -> SuggestionAnnotationsResult:
     """Localise each suggestion's text on the PDF and produce per-rect annotations.
 
@@ -26,6 +74,10 @@ def get_suggestion_annotations(
 
     Per-input `page_number` (when set) filters the search to that
     0-indexed page; omitted searches all pages.
+
+    With `user_space`, each annotation also carries `user_space_quad`: the
+    match's corners in unrotated PDF user space (origin bottom-left, not
+    relative to the crop box).
     """
     if not pdf_data:
         raise ValueError("Empty PDF data")
@@ -37,6 +89,7 @@ def get_suggestion_annotations(
 
     with doc:
         annotations: list[AnnotationResult] = []
+        matrices: dict[int, fitz.Matrix] = {}
 
         root = ET.Element("xfdf", xmlns=XFDF_NS)
         annots_el = ET.SubElement(root, "annots")
@@ -57,6 +110,8 @@ def get_suggestion_annotations(
                     # Out-of-range page filter: skip silently.
                     continue
                 page = doc[page_num]
+                if user_space and page_num not in matrices:
+                    matrices[page_num] = _user_space_matrix(page)
                 matches = page.search_for(text)
 
                 for rect in matches:
@@ -78,21 +133,24 @@ def get_suggestion_annotations(
                     contents = ET.SubElement(highlight, "contents")
                     contents.text = text
 
-                    annotations.append(
-                        {
-                            "annotation_id": annotation_id,
-                            "page": page_num,
-                            "text": text,
-                            "x0": rect.x0,
-                            "y0": rect.y0,
-                            "x1": rect.x1,
-                            "y1": rect.y1,
-                            "reason": reason,
-                            "confidence": confidence,
-                            "explanation": explanation,
-                            "recommendation": recommendation,
-                        }
-                    )
+                    result: AnnotationResult = {
+                        "annotation_id": annotation_id,
+                        "page": page_num,
+                        "text": text,
+                        "x0": rect.x0,
+                        "y0": rect.y0,
+                        "x1": rect.x1,
+                        "y1": rect.y1,
+                        "reason": reason,
+                        "confidence": confidence,
+                        "explanation": explanation,
+                        "recommendation": recommendation,
+                    }
+                    if user_space:
+                        result["user_space_quad"] = _user_space_quad(
+                            matrices[page_num], rect
+                        )
+                    annotations.append(result)
 
         xfdf_str = ET.tostring(root, encoding="unicode", xml_declaration=True)
 

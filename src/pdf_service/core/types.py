@@ -1,4 +1,4 @@
-from typing import Required, TypedDict
+from typing import NotRequired, Required, TypedDict
 
 
 class PageInfoResult(TypedDict):
@@ -62,6 +62,23 @@ class SuggestionInputItem(TypedDict, total=False):
     recommendation: str
 
 
+class PointResult(TypedDict):
+    x: float
+    y: float
+
+
+class QuadResult(TypedDict):
+    """Corners of located text in unrotated PDF user space (origin bottom-left).
+
+    p1 top-left, p2 top-right, p3 bottom-left, p4 bottom-right as read.
+    """
+
+    p1: PointResult
+    p2: PointResult
+    p3: PointResult
+    p4: PointResult
+
+
 class AnnotationResult(TypedDict):
     """One per-rect annotation with input metadata echoed.
 
@@ -84,6 +101,7 @@ class AnnotationResult(TypedDict):
     confidence: float
     explanation: str
     recommendation: str
+    user_space_quad: NotRequired[QuadResult]
 
 
 class SuggestionAnnotationsResult(TypedDict):
